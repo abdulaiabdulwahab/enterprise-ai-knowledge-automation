@@ -74,4 +74,53 @@ class Desk(unittest.TestCase):
     def test_budget(self):
         with self.assertRaises(ValueError): core.gate('ALICE',1.01)
 
+    def submit(self,name='invoice',role='ALICE',raw=None):
+        import samples
+        from datetime import date
+        folder=Path(self.temp.name,'samples')
+        if not folder.exists():
+            samples.generate(folder,date.today())
+        with patch.dict(os.environ,DOC_MODE='demo'):
+            return self.api.post('/documents',files={'file':('scan.png',raw or (folder/(name+'.png')).read_bytes())},
+                                 headers={'X-Key':os.environ[role]})
+
+    def test_document_review(self):
+        result=self.submit()
+        self.assertEqual(result.status_code,201)
+        self.assertEqual(result.json()['flags'],[])
+        self.assertEqual(result.json()['fields']['total'],'113.00')
+        self.assertEqual(self.submit().status_code,409)
+        self.assertIn('duplicate',self.submit('rescan').json()['flags'][0])
+        self.assertEqual(core.rows('BOB'),[])
+        url='/records/'+result.json()['id']+'/approve'
+        self.assertEqual(self.api.post(url,headers={'X-Key':os.environ['ALICE']}).status_code,409)
+        self.assertEqual(self.api.post(url,headers={'X-Key':os.environ['MANAGER']}).json()['state'],'approved')
+
+    def test_document_flags(self):
+        self.assertEqual(self.submit('receipt').json()['flags'],[])
+        for name,word in [('late','deadline'),('mismatch','differs'),('uncertain','confidence')]:
+            self.assertIn(word,self.submit(name).json()['flags'][0])
+
+    def test_document_guard(self):
+        self.assertEqual(self.submit(role='MANAGER').status_code,403)
+        self.assertEqual(self.submit(raw=b'bad').status_code,415)
+        self.assertEqual(self.submit(raw=b'%PDF-test').status_code,422)
+        self.assertEqual(self.submit(raw=b'x'*4194305).status_code,413)
+
+    def test_document_webhook(self):
+        with patch.dict(os.environ,HOOK_URL='https://example.invalid'),patch('core.httpx.post') as post:
+            post.return_value=httpx.Response(200)
+            result=self.submit('late').json()
+            self.assertEqual(post.call_args.kwargs['json'],dict(id=result['id'],kind='document_review',state='pending'))
+            self.assertEqual(core.rows('MANAGER')[0]['delivery'],'accepted')
+
+    def test_document_read(self):
+        import documents
+        self.assertEqual(documents.classify('Invoice and receipt'),'unknown')
+        self.assertEqual(documents.classify('office memo'),'unknown')
+        with httpx.Client(transport=httpx.MockTransport(lambda req:
+                httpx.Response(202,headers={'operation-location':'https://mock/result'}) if req.method=='POST'
+                else httpx.Response(200,json={'status':'succeeded','analyzeResult':{'content':'RECEIPT'}}))) as client, patch('documents.time.sleep'):
+            self.assertEqual(documents.analyze(client,'https://mock','read',b'example')['content'],'RECEIPT')
+
 if __name__=='__main__': unittest.main()

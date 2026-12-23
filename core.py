@@ -103,17 +103,20 @@ def transition(user,rid,decision):
         c.execute('UPDATE requests SET state=? WHERE id=?',(state,rid))
         c.execute('INSERT INTO audit(actor,event) VALUES (?,?)',(user,rid+' '+state))
     if decision=='confirm':
-        delivery='disabled'
-        if os.getenv('HOOK_URL'):
-            try:
-                r=httpx.post(os.environ['HOOK_URL'],headers={'X-Lab-Key':os.environ['HOOK_KEY']},
-                             json=dict(id=rid,kind=row['kind'],state=state),timeout=6)
-                delivery='accepted' if r.is_success else 'failed'
-            except httpx.HTTPError:
-                delivery='failed'
-        with db() as c:
-            c.execute('UPDATE requests SET delivery=? WHERE id=?',(delivery,rid))
+        notify(rid,row['kind'],state)
     return dict(id=rid,state=state)
+
+def notify(rid,kind,state):
+    delivery='disabled'
+    if os.getenv('HOOK_URL'):
+        try:
+            r=httpx.post(os.environ['HOOK_URL'],headers={'X-Lab-Key':os.environ['HOOK_KEY']},
+                         json=dict(id=rid,kind=kind,state=state),timeout=6)
+            delivery='accepted' if r.is_success else 'failed'
+        except httpx.HTTPError:
+            delivery='failed'
+    with db() as c:
+        c.execute('UPDATE requests SET delivery=? WHERE id=?',(delivery,rid))
 
 def rows(user):
     with db() as c:

@@ -105,3 +105,18 @@ def notice(body:Notice,x_lab_key:str=Header(default='')):
             raise HTTPException(409,'No active request')
         c.execute("INSERT INTO audit(actor,event) VALUES ('n8n',?)",('Review request '+body.id,))
     return {'received':True}
+
+from fastapi import UploadFile
+import documents
+
+@app.post('/documents', status_code=201)
+def upload(file:UploadFile,user=Depends(auth)):
+    if user=='MANAGER':
+        raise HTTPException(403,'Review only')
+    try:
+        return documents.intake(file.file.read(4*1024*1024+1),user)
+    except HTTPException:
+        raise
+    except Exception as exc:
+        core.log(user,'document failure '+type(exc).__name__)
+        raise HTTPException(503,'Check document format, Azure settings, permissions and service availability')
