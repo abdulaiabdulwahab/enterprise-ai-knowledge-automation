@@ -1,5 +1,9 @@
 # Enterprise AI Knowledge Assistant & Workflow Automation
 
+**Phase 3 · Intelligent document processing** — [Setup, architecture, test scenarios and cleanup](PHASE3.md)
+
+Employees submit scans through Streamlit. FastAPI checks permissions, Azure Document Intelligence extracts fields, and Pydantic validates financial data. SQLite tracks duplicate submissions and manager decisions. Private Blob Storage holds cloud originals. The offline demo uses synthetic fixtures. Live Azure and n8n verification are separate deployment steps.
+
 **YouTube walkthrough — Coming soon**
 <!-- Replace the line above with [Watch the YouTube walkthrough](https://youtu.be/VIDEO_ID) once published. -->
 
