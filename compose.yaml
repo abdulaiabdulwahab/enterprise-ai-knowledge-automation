@@ -1,0 +1,19 @@
+name: employee-desk-lab
+services:
+  api:
+    build: .
+    env_file: .env
+    volumes: ["./data:/app/data"]
+    ports: ["127.0.0.1:8001:8000"]
+  ui:
+    build: .
+    command: ["streamlit","run","ui.py","--server.address=0.0.0.0"]
+    environment:
+      API: http://api:8000
+    ports: ["127.0.0.1:8502:8501"]
+  n8n:
+    image: docker.n8n.io/n8nio/n8n:latest
+    ports: ["127.0.0.1:5678:5678"]
+    volumes: ["flows:/home/node/.n8n"]
+volumes:
+  flows:

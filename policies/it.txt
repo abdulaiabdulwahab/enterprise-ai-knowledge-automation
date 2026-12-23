@@ -1,0 +1,1 @@
+IT Guide §5 | For VPN errors, restart the VPN client. Open an IT ticket if the error persists.
