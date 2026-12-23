@@ -1,5 +1,7 @@
 # Build an enterprise AI employee service desk
 
+[Project overview](README.md) · [Errors and fixes](#errors-and-fixes) · [Cleanup](#cleanup)
+
 **One day · Windows Git Bash · Python 3.12 · Azure OpenAI · Docker Desktop**
 
 A fictional company wants fewer repetitive policy enquiries and a reliable way to route employee requests. A laptop replacement costs money. An answer about eligibility should be easy to verify, and the employee and manager should each make a deliberate decision before procurement starts. This lab ends at approval. It never buys equipment or changes a real HR system.
@@ -25,8 +27,8 @@ source .venv/Scripts/activate
 python -m pip install --upgrade pip
 python -m pip install -r requirements.txt
 python -m pip check
-python setup_lab.py
-git init -b main
+if [ ! -f .env ]; then python setup_lab.py; fi
+if [ ! -d .git ]; then git init -b main; fi
 git check-ignore .env data/desk.db .venv/
 ```
 
@@ -186,7 +188,19 @@ docker compose exec api python -c "import sqlite3; print(sqlite3.connect('data/d
 
 Calculate passed cases divided by six. Report this as a small sample. The ten automated tests run offline against temporary storage. They verify rules and integration behavior independently of model quality. A zero usage dashboard is expected in local mode.
 
-## 8 · Package, publish and clean up
+## 8 · Package and publish
+
+**Updating an existing GitHub project?** Copy README.md and TUTORIAL.md into the repository root. Review only these two files and skip the initial publication instructions below if your branch already has an upstream.
+
+```bash
+git status --short
+git add README.md TUTORIAL.md
+git diff --cached --stat
+git commit -m "Document the employee desk demo, setup errors and verified fixes" -- README.md TUTORIAL.md
+git push
+```
+
+### First publication
 
 The Dockerfile defines a common runtime. GitHub Actions installs dependencies, runs the tests and builds the image on pushes and pull requests. CI never needs Azure keys. It does not deploy the app.
 
@@ -206,8 +220,12 @@ Press q to leave the Git pager. Verify that .env, databases, screenshots contain
 
 ```bash
 git commit -m "Build employee policy assistant with controlled requests and usage tracking"
-read -r -p "GitHub username: " GH_USER
-git remote add origin "https://github.com/$GH_USER/enterprise-ai-knowledge-automation.git"
+if ! git remote get-url origin >/dev/null 2>&1; then
+  read -r -p "GitHub username: " GH_USER
+  git remote add origin "https://github.com/$GH_USER/enterprise-ai-knowledge-automation.git"
+fi
+git remote -v
+# Check the destination before pushing.
 git push -u origin main
 ```
 
@@ -229,20 +247,104 @@ git push
 
 Run that block only after creating the evidence. To stop future CI runs after the demo, open Actions, select Verify employee desk, open the menu and choose Disable workflow.
 
-### Troubleshooting
+## Errors and fixes
 
-| Symptom | What to check |
-|---|---|
-| Existing .env | Reuse the file created for this lab. setup_lab.py protects existing keys. |
-| Azure 401 or 404 | Match resource key, endpoint suffix and deployment names. Recreate the API after edits. |
-| Azure 429 | Check quota and wait before retrying. Avoid repeatedly running ingestion. |
-| No matching source | Inspect the source text, indexing count and embedding model. Check whether the expected passage reached the top two. |
-| Port already allocated | Stop host Streamlit and uvicorn before Compose. |
-| n8n 404 or 401 | Verify published POST path, production URL and matching header credential on both nodes. |
-| API returns 409 | Refresh the current state and verify actor, available days and existing replacement. |
-| Docker build fails | Start Docker Desktop, check free disk space and inspect the first pip dependency error. Record tested versions after resolving it. |
+The first four entries document issues observed during development or reproduced in an isolated copy of the lab. The following section covers possible deployment problems. Use the symptoms to choose a check before changing a working configuration.
 
-### Cleanup
+### 1. Running setup twice raised FileExistsError
+
+**Symptom.** The second run of `python setup_lab.py` ended with `FileExistsError: [Errno 17] File exists: '.env'`.
+
+**Cause.** The script opens the file in exclusive creation mode. Replacing it would invalidate existing employee keys and the n8n credential.
+
+**Fix.** Keep the original file. In the activated virtual environment, use this repeatable setup check.
+
+```bash
+if [ ! -f .env ]; then python setup_lab.py; fi
+python - <<'PY'
+from dotenv import dotenv_values
+cfg = dotenv_values(".env")
+print("Missing settings:", [k for k in ("ALICE","BOB","MANAGER","HOOK_KEY","MODE") if not cfg.get(k)])
+PY
+git check-ignore .env
+```
+
+**Verify.** Expect an empty missing-settings list and the path `.env`. The check prints no secrets. If a setting is missing, restore it privately and recreate the API container after changes.
+
+### 2. A valid leave duration failed validation
+
+**Symptom.** “Request two days of leave” failed for Alice even though she had 12 days available. The UI can show the generic message “Check device age, leave balance and day count.”
+
+**Cause.** The parser in [core.py](core.py) extracts one numeric day count. The word “two” produced no match, so validation received zero.
+
+**Fix.** Enter **Request 2 days of leave**. Check that the requested duration fits the available balance and the ten-day policy cap. This is an input workaround. Support for written numbers remains a possible improvement.
+
+**Verify.** The draft should show `days: 2`. Cancel the practice draft under Requests. If you already confirmed a request, pending and approved days reduce the available balance.
+
+### 3. A policy question returned insufficient information in local mode
+
+**Symptom.** “When can I exchange my work computer?” returned “Insufficient information.” The equipment policy was present.
+
+**Cause.** Local lookup matches “laptop” or “replacement.” It does not compare the meanings of “computer” and “laptop.”
+
+**Fix.** Run this comparison from the activated project directory.
+
+```bash
+python - <<'PY'
+from core import lookup
+for q in ("When can I exchange my work computer?", "What is the laptop replacement policy?"):
+    print(q, lookup(q))
+PY
+```
+
+**Verify.** The second answer includes four years and §3.2. To evaluate the paraphrase itself, follow steps 2 and 3 and record the actual Azure response. Rewording the question does not improve the local search algorithm.
+
+### 4. MCP returned the draft as JSON text inside an answer field
+
+**Symptom.** An early integration run returned a string containing the draft JSON under `answer`. The caller could not read the request ID directly.
+
+**Cause and fix.** The MCP response put serialized JSON in its first text block. [bridge.py](bridge.py) now checks for a tool error and parses the successful draft with `json.loads(result.content[0].text)`. This assumes the mapped draft tools return JSON.
+
+**Verify.** Run the role test. It reads the top-level ID and uses it to confirm and approve the same request in temporary storage.
+
+```bash
+python -m pytest -q test_desk.py::Desk::test_roles
+```
+
+### Expected safeguards and simulated outages
+
+| Signal | Explanation | Check that the safeguard worked |
+|---|---|---|
+| HTTP 401 from GET /records | The caller omitted the key or supplied an invalid key | Run `curl -i http://127.0.0.1:8000/records`, then open Requests with Alice’s valid key |
+| HTTP 403 from /metrics | An employee attempted to view manager data | Switch privately to MANAGER and reopen Manager metrics |
+| HTTP 409 on confirmation | The state, ownership or eligibility check failed | Refresh Requests and inspect the original ID. Do not resubmit an approved replacement |
+| Credit limit reached | The estimated next call would exceed the allowance | Restore the intended LIMIT after the drill and recreate the API. Verify consumption before retrying |
+| Open ticket with failed delivery | The outage test disconnected the webhook after the ticket was saved | Restart n8n and verify the original ID remains open. Test delivery with a separate legitimate request. Failed notifications have no automatic replay |
+
+### Deployment troubleshooting
+
+These are diagnostic steps for possible integration failures. They do not imply that a live Azure or Docker deployment was completed.
+
+```bash
+docker compose ps
+docker compose logs --tail 30 api
+docker compose logs --tail 30 n8n
+```
+
+Inspect logs privately. After editing .env, apply the new settings with `docker compose up -d --force-recreate api`. A plain restart retains the old container environment.
+
+| Symptom | Likely cause | Fix and verification |
+|---|---|---|
+| API reports 503 during an Azure question | The API wraps provider or tool failures | Use the direct Python question in step 3 to isolate retrieval. Keep provider details private. Test a ticket separately to isolate MCP |
+| Azure 401 or 404 | Key, resource URL or deployment mismatch | Match the endpoint and key to one resource, use /openai/v1/ once and copy both deployment names exactly. Retry one question |
+| Azure 429 | Rate or quota limit | Wait for the indicated retry period and review deployment capacity before making another call |
+| Empty index or mismatched vector dimensions | Wrong directory or changed embedding model | Stop the API, back up the vector directory outside Git and rebuild once using the same deployment for ingestion and queries. Verify five entries |
+| Webhook returns 404 | Inactive workflow or test URL | Publish the workflow and verify POST /webhook/employee-review. Check the next execution in n8n |
+| Webhook returns 401 | Header credential mismatch | Compare the credential privately with HOOK_KEY. Verify X-Lab-Key on both nodes and confirm the audit event |
+| Webhook succeeds but no approval appears | Notification and decision are separate | Match the ID to the n8n audit event, then use MANAGER to approve a pending equipment or leave request |
+| Port already in use | Host Python service still running | Stop the relevant host process with Ctrl+C, start Compose and check the service ports |
+
+## Cleanup
 
 Capture evidence first. Stop the local services with the following command. It preserves n8n data.
 
